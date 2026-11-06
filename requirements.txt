@@ -1,0 +1,10 @@
+# V.I.S.O.R. Optional Hardware & Advanced Computer Vision Dependencies
+# Catatan: server.py dapat berjalan langsung tanpa dependensi eksternal (menggunakan Python 3 Standard Library).
+# Dependensi di bawah ini hanya diperlukan jika Sir ingin menggunakan OpenCV lokal atau FastAPI.
+
+fastapi>=0.115.0
+uvicorn>=0.30.0
+opencv-python>=4.10.0
+pillow>=10.0.0
+numpy>=1.24.0
+

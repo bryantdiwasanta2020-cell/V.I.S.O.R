@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>V.I.S.O.R. // Studio Vision</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="visor.css">
+</head>
+<body>
+  <div class="studio-app-container">
+    <!-- Clean Minimalist Header -->
+    <header class="studio-header">
+      <div class="brand-group">
+        <div class="brand-badge">V</div>
+        <div class="brand-text">
+          <h1 class="brand-title">V.I.S.O.R.</h1>
+          <span class="brand-tagline">Visual Intelligence & Spatial Observation Recon</span>
+        </div>
+      </div>
+
+      <div class="status-group">
+        <div class="status-pill">
+          <span class="pulse-dot green" id="cameraStatusDot"></span>
+          <span id="cameraStatusText">FaceTime HD · Siaga</span>
+        </div>
+        <div class="status-pill">
+          <span class="status-label">Model:</span>
+          <span class="status-val" id="modelActiveBadge">Gemini Flash Lite (Python)</span>
+        </div>
+        <div class="status-pill">
+          <span class="status-label">Sona Bridge:</span>
+          <span class="status-val link" id="sonaLinkStatus">Port 3000</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace (Dual-Pane Split) -->
+    <main class="studio-workspace">
+      <!-- LEFT PANE: Clean Camera Feed -->
+      <section class="camera-pane">
+        <div class="camera-viewport-card" id="cameraViewportCard">
+          <video id="webcam" autoplay playsinline muted></video>
+          <canvas id="snapshotCanvas" style="display: none;"></canvas>
+
+          <!-- Subtle Frame Guide (Only shown during scan) -->
+          <div class="smart-focus-frame" id="focusFrame"></div>
+
+          <!-- Subtle Shutter Flash -->
+          <div class="shutter-flash" id="shutterFlash"></div>
+
+          <!-- Camera Badge Bottom-Left -->
+          <div class="camera-floating-badge" id="cameraResBadge">1280 × 720 HD</div>
+        </div>
+
+        <!-- Mode Selector & Trigger Bar -->
+        <div class="camera-controls-bar">
+          <div class="mode-chips">
+            <button type="button" class="mode-chip active" data-mode="tactical">
+              <span>🔍</span> Objek & Layar
+            </button>
+            <button type="button" class="mode-chip" data-mode="sketch">
+              <span>📄</span> Catatan & Sketsa
+            </button>
+            <button type="button" class="mode-chip" data-mode="presence">
+              <span>👤</span> Presensi Sir Bryant
+            </button>
+          </div>
+
+          <button type="button" class="btn-scan-main" id="scanBtn">
+            <span>📸</span>
+            <span>Pindai (Tekan Spasi)</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: Clean Inspection & Intelligence Card -->
+      <section class="inspector-pane">
+        <div class="inspector-card">
+          <div class="inspector-header">
+            <div class="header-left">
+              <span class="inspector-icon">✦</span>
+              <h2>Hasil Pengamatan Visual</h2>
+            </div>
+            <span class="latency-badge" id="latencyBadge">Menunggu Pemindaian</span>
+          </div>
+
+          <div class="inspector-content" id="inspectorContent">
+            <div class="empty-state">
+              <div class="empty-icon">📷</div>
+              <h3>Kamera Standby</h3>
+              <p>Arahkan kamera ke buku catatan, sketsa kertas, layar HP, atau benda di meja kerja Anda.</p>
+              <div class="empty-hint">Tekan tombol <strong>Pindai</strong> atau tekan tombol <strong>[ SPASI ]</strong> di keyboard.</div>
+            </div>
+          </div>
+
+          <!-- Bottom Action Bar -->
+          <div class="inspector-footer">
+            <button type="button" class="btn-copy-result" id="copyBtn" disabled>
+              <span>📋</span> Salin Hasil
+            </button>
+            <button type="button" class="btn-send-sona" id="dispatchSonaBtn" disabled>
+              <span>📡</span> Kirim ke Rumah Sona
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="visor.js"></script>
+</body>
+</html>

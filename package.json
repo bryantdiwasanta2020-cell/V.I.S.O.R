@@ -1,0 +1,16 @@
+{
+  "name": "visor",
+  "version": "1.0.0",
+  "description": "V.I.S.O.R. - Visual Intelligence & Spatial Observation Recon",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "python3 server.py",
+    "python": "python3 server.py",
+    "node": "node server.js"
+  },
+  "keywords": ["ai", "vision", "camera", "visor", "edith", "hud"],
+  "author": "Sir Bryant",
+  "license": "ISC"
+}
+
