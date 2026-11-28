@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 V.I.S.O.R. (Visual Intelligence & Spatial Observation Recon)
-Python Core Engine - Zero External Dependencies Required
-Runs out of the box with standard library Python 3.10+
+Vision Engine of Sona AI - Monorepo Subsystem
+Zero External Dependencies Required (Python 3 Standard Library)
 """
 
 import os
@@ -12,27 +12,38 @@ import time
 import base64
 import urllib.request
 import urllib.error
-from http.server import HTTPServer, SimpleHTTPRequestHandler
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+
+try:
+    from kai_drone import KaiDroneController
+    kai_drone_ctrl = KaiDroneController.get_instance()
+except Exception as _e:
+    print(f"Notice: kai_drone not imported: {_e}")
+    kai_drone_ctrl = None
 
 PORT = 4000
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 
-# Parse .env natively without python-dotenv
+# Parse .env natively (checks visor/.env then parent ../.env)
 def load_env():
-    env_file = os.path.join(BASE_DIR, ".env")
-    if os.path.exists(env_file):
-        with open(env_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                if "=" in line:
-                    key, val = line.split("=", 1)
-                    key = key.strip()
-                    val = val.strip().strip('"').strip("'")
-                    if key not in os.environ:
-                        os.environ[key] = val
+    env_paths = [
+        os.path.join(BASE_DIR, ".env"),
+        os.path.join(os.path.dirname(BASE_DIR), ".env")
+    ]
+    for env_file in env_paths:
+        if os.path.exists(env_file):
+            with open(env_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line:
+                        key, val = line.split("=", 1)
+                        key = key.strip()
+                        val = val.strip().strip('"').strip("'")
+                        if key not in os.environ:
+                            os.environ[key] = val
 
 load_env()
 
@@ -50,7 +61,7 @@ VISION_MODELS = [
 def call_gemini_vision(base64_img: str, prompt_text: str, model_id: str) -> str:
     """Send base64 frame to Gemini API using native urllib (Zero pip dependencies)."""
     if not GEMINI_API_KEY:
-        raise ValueError("GEMINI_API_KEY is not configured in .env")
+        raise ValueError("GEMINI_API_KEY tidak ditemukan di .env. Pastikan ada GEMINI_API_KEY di file .env Sona.")
 
     # Clean pure base64
     pure_b64 = base64_img.split(",", 1)[-1] if "," in base64_img else base64_img
@@ -98,7 +109,7 @@ def analyze_vision_cascade(base64_img: str, prompt_text: str):
     last_err = None
     for model in VISION_MODELS:
         try:
-            print(f"👁️ [V.I.S.O.R. Python] Memindai frame via {model['name']} ({model['id']})...")
+            print(f"👁️ [V.I.S.O.R. Vision] Memindai frame via {model['name']} ({model['id']})...")
             result = call_gemini_vision(base64_img, prompt_text, model["id"])
             return result, model["name"]
         except urllib.error.HTTPError as e:
@@ -118,6 +129,13 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
 
+    def end_headers(self):
+        # Force browser to always fetch fresh static files (no stale cache)
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        super().end_headers()
+
     def do_OPTIONS(self):
         self.send_response(200)
         self.send_cors_headers()
@@ -128,13 +146,90 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
+    def do_GET(self):
+        path_only = self.path.split("?")[0]
+        if path_only == "/api/drone/status":
+            status = kai_drone_ctrl.get_status() if kai_drone_ctrl else {"connected": False, "hasVideo": False}
+            self.send_json_response(200, status)
+            return
+        if path_only == "/api/drone/video":
+            self.handle_drone_video()
+            return
+        super().do_GET()
+
+    def handle_drone_video(self):
+        self.send_response(200)
+        self.send_cors_headers()
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.end_headers()
+
+        last_seq = -1
+        try:
+            while True:
+                if not kai_drone_ctrl:
+                    time.sleep(0.5)
+                    continue
+                with kai_drone_ctrl.video_cond:
+                    if kai_drone_ctrl.frame_seq == last_seq:
+                        kai_drone_ctrl.video_cond.wait(timeout=0.5)
+                    frame = kai_drone_ctrl.latest_jpeg_frame
+                    seq = kai_drone_ctrl.frame_seq
+
+                if frame and seq != last_seq:
+                    last_seq = seq
+                    header = (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        + f"Content-Length: {len(frame)}\r\n\r\n".encode("ascii")
+                    )
+                    self.wfile.write(header + frame + b"\r\n")
+                    self.wfile.flush()
+                else:
+                    time.sleep(0.05)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
     def do_POST(self):
         if self.path == "/api/analyze":
             self.handle_analyze()
         elif self.path == "/api/dispatch-sona":
             self.handle_dispatch_sona()
+        elif self.path == "/api/drone/command":
+            self.handle_drone_command()
+        elif self.path == "/api/drone/trim":
+            self.handle_drone_trim()
         else:
             self.send_error(404, "Endpoint not found")
+
+    def handle_drone_trim(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+            if kai_drone_ctrl:
+                trim_state = kai_drone_ctrl.set_trim(
+                    roll_delta=payload.get("rollDelta", 0),
+                    pitch_delta=payload.get("pitchDelta", 0),
+                    reset=bool(payload.get("reset", False))
+                )
+                self.send_json_response(200, {"success": True, "trim": trim_state})
+            else:
+                self.send_json_response(503, {"error": "Drone controller inactive"})
+        except Exception as e:
+            self.send_json_response(500, {"error": str(e)})
+
+    def handle_drone_command(self):
+        try:
+            content_length = int(self.headers.get("Content-Length", 0))
+            body_bytes = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
+            cmd = payload.get("command", "")
+            print(f"🛸 [V.I.S.O.R. Drone] Perintah gestur diterima: \"{cmd}\"")
+            if kai_drone_ctrl and cmd:
+                kai_drone_ctrl.execute_command(cmd)
+            self.send_json_response(200, {"success": True, "command": cmd})
+        except Exception as e:
+            self.send_json_response(500, {"error": str(e)})
 
     def handle_analyze(self):
         start_time = time.time()
@@ -151,31 +246,24 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
                 self.send_json_response(400, {"error": "Missing imageBase64 data"})
                 return
 
-            # Concise, professional prompts
-            if mode == "sketch":
-                prompt = (
-                    "Kamu adalah V.I.S.O.R., asisten persepsi visual untuk Sir Bryant.\n"
-                    "Tugas: Baca catatan tulisan tangan, dokumen, atau sketsa di gambar ini secara singkat & jelas.\n"
-                    "Format (Maksimal 3-4 baris):\n"
-                    "- Ringkasan: [1 kalimat jelas]\n"
-                    "- Detail Penting: [Tulisan / komponen yang terbaca]"
-                )
-            elif mode == "presence":
-                prompt = (
-                    "Kamu adalah V.I.S.O.R., asisten persepsi visual untuk Sir Bryant.\n"
-                    "Tugas: Sapa Sir Bryant dengan ramah ('Halo Sir Bryant...') dan laporkan postur/gestur singkat dalam 1-2 baris."
-                )
-            else: # tactical / general
-                prompt = (
-                    "Kamu adalah V.I.S.O.R., asisten observasi visual cerdas untuk Sir Bryant.\n"
-                    "Tugas: Jelaskan objek atau tampilan layar di gambar ini secara padat dan to the point.\n"
-                    "Format (Maksimal 3 baris):\n"
-                    "- Objek: [Nama benda/layar]\n"
-                    "- Detail: [Merk/teks/detail penting]"
-                )
+            detected_objs = payload.get("detectedObjects", [])
+            objs_hint = f"Objek yang terdeteksi di kamera: {', '.join(detected_objs)}.\n" if detected_objs else ""
+
+            # Structured discrete multi-object perception
+            prompt = (
+                "Kamu adalah V.I.S.O.R., sistem persepsi visual dan deteksi spasial cerdas.\n"
+                f"{objs_hint}"
+                "Tugas: Pisahkan pengamatan menjadi elemen-elemen mandiri secara objektif:\n"
+                "1. Manusia: Identifikasi keberadaan manusia (gestur/posisi singkat jika ada).\n"
+                "2. Setiap Objek / Benda: Sebutkan benda/barang fisik yang tampak di kamera secara terpisah (jangan disatukan dengan manusia).\n"
+                "Format Jawaban (Maksimal 3-4 baris, padat & to the point):\n"
+                "- Manusia: [Status / gestur manusia jika tampak, atau 'Tidak terdeteksi']\n"
+                "- Objek 1: [Nama spesifik benda & detailnya]\n"
+                "- Objek 2: [Benda lain yang tampak, jika ada]"
+            )
 
             if user_prompt:
-                prompt += f"\n\nInstruksi Khusus dari Sir Bryant: \"{user_prompt}\""
+                prompt += f"\n\nInstruksi Khusus: \"{user_prompt}\""
 
             # Execute vision
             text_result, provider_name = analyze_vision_cascade(base64_img, prompt)
@@ -240,12 +328,12 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
 
 def run_server():
     server_address = ("", PORT)
-    httpd = HTTPServer(server_address, VisorStudioHTTPHandler)
+    httpd = ThreadingHTTPServer(server_address, VisorStudioHTTPHandler)
     print("=" * 60)
     print("  🚀 V.I.S.O.R. // Python Visual Intelligence Subsystem")
     print(f"  🌐 Studio UI : http://localhost:{PORT}")
     print(f"  🧠 Sona Link : {SONA_CORE_URL}")
-    print("  ⚡ Engine    : Python Native (Zero Extra Dependencies)")
+    print("  ⚡ Engine    : Python Native (Integrated in Sona Monorepo)")
     print("=" * 60)
     print("Tekan Ctrl + C untuk mematikan server.\n")
     try:

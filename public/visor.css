@@ -90,22 +90,6 @@ body {
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-
-.brand-badge {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-md);
-  background: linear-gradient(135deg, #3b82f6, #6366f1);
-  color: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 800;
-  font-size: 1.15rem;
-  letter-spacing: -0.5px;
-  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35);
 }
 
 .brand-text {
@@ -114,9 +98,9 @@ body {
 }
 
 .brand-title {
-  font-size: 1.25rem;
+  font-size: 1.35rem;
   font-weight: 800;
-  letter-spacing: -0.3px;
+  letter-spacing: 1.5px;
   color: var(--text-main);
   line-height: 1.2;
 }
@@ -125,7 +109,7 @@ body {
   font-size: 0.75rem;
   color: var(--text-muted);
   font-weight: 500;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.3px;
 }
 
 .status-group {
@@ -144,16 +128,64 @@ body {
   border-radius: 9999px;
   font-size: 0.82rem;
   color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  box-sizing: border-box;
 }
 
 .status-label {
   color: var(--text-dim);
   font-size: 0.75rem;
+  flex-shrink: 0;
 }
 
 .status-val {
   color: var(--text-main);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+
+/* Rigid fixed widths for all 6 header pills to completely eliminate layout shifts & twitching */
+#cameraStatusPill { 
+  width: 172px; 
+  flex-shrink: 0; 
+  justify-content: flex-start;
+  overflow: hidden;
+}
+#trackerStatusPill { 
+  width: 250px; 
+  flex-shrink: 0; 
+  justify-content: flex-start;
+  overflow: hidden;
+}
+#modelStatusPill { 
+  width: 195px; 
+  flex-shrink: 0; 
+  justify-content: flex-start;
+  overflow: hidden;
+}
+#faceIdPill { 
+  width: 288px; 
+  flex-shrink: 0; 
+  justify-content: flex-start;
+  user-select: none;
+  overflow: hidden;
+}
+#gestureControlPill {
+  width: 198px;
+  flex-shrink: 0;
+  justify-content: flex-start;
+  user-select: none;
+  overflow: hidden;
+}
+#sonaBridgePill { 
+  width: 152px; 
+  flex-shrink: 0; 
+  justify-content: flex-start;
+  overflow: hidden;
 }
 
 .status-val.link {
@@ -190,7 +222,7 @@ body {
   grid-template-columns: 1.15fr 0.85fr;
   gap: 20px;
   flex: 1;
-  min-height: 0; /* Prevents overflow */
+  min-height: 0;
 }
 
 /* ==========================================================================
@@ -214,14 +246,31 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.camera-viewport-card:hover {
+  border-color: rgba(99, 102, 241, 0.4);
+  box-shadow: 0 20px 40px -8px rgba(0, 0, 0, 0.6);
 }
 
 #webcam {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scaleX(-1); /* Mirror camera cleanly */
+  transform: scaleX(-1);
   display: block;
+}
+
+/* Real-Time Bounding Box Canvas Overlay */
+#trackingCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
 }
 
 /* Floating Clean Badge on Camera */
@@ -258,7 +307,7 @@ body {
   transition: none;
 }
 
-/* Smart Focus Frame (Clean, subtle framing when scanning) */
+/* Smart Focus Frame */
 .smart-focus-frame {
   position: absolute;
   inset: 24px;
@@ -274,88 +323,64 @@ body {
   border-color: rgba(99, 102, 241, 0.6);
 }
 
-/* Control Bar Beneath Camera */
-.camera-controls-bar {
+/* Face ID Overlay Banner */
+.face-id-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(9, 10, 15, 0.75);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 14px;
-  background: var(--bg-card);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border-card);
+  justify-content: center;
+  z-index: 25;
+}
+
+.face-id-card {
+  background: rgba(18, 22, 33, 0.95);
+  border: 1px solid rgba(234, 179, 8, 0.4);
+  padding: 24px 32px;
   border-radius: var(--radius-lg);
-  padding: 12px 18px;
-}
-
-.mode-chips {
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  text-align: center;
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.mode-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  background: var(--bg-element);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.mode-chip:hover {
-  background: var(--bg-element-hover);
-  color: var(--text-main);
-  border-color: rgba(255, 255, 255, 0.18);
-}
-
-.mode-chip.active {
-  background: rgba(99, 102, 241, 0.18);
-  border-color: rgba(99, 102, 241, 0.5);
-  color: #a5b4fc;
-}
-
-/* Scan Trigger Button */
-.btn-scan-main {
-  display: inline-flex;
+  flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 10px 22px;
-  background: linear-gradient(135deg, #3b82f6, #6366f1);
-  color: #ffffff;
-  border: none;
-  border-radius: var(--radius-md);
-  font-family: var(--font-sans);
-  font-size: 0.92rem;
+  max-width: 320px;
+  width: 90%;
+}
+
+.face-id-card h4 {
+  font-size: 1.05rem;
   font-weight: 700;
-  cursor: pointer;
-  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.35);
-  transition: all 0.15s ease;
+  color: #fef08a;
+  letter-spacing: 0.3px;
 }
 
-.btn-scan-main:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(59, 130, 246, 0.45);
-  filter: brightness(1.08);
+.face-id-card p {
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
-.btn-scan-main:active {
-  transform: translateY(0);
+.face-id-progress-bar {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+  overflow: hidden;
+  margin-top: 6px;
 }
 
-.btn-scan-main:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-  box-shadow: none;
+.face-id-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #eab308, #f59e0b);
+  transition: width 0.15s ease;
+  border-radius: 9999px;
 }
+
+
 
 /* ==========================================================================
    RIGHT PANE: INSPECTION & RESULTS CARD
@@ -480,7 +505,7 @@ body {
   color: #cbd5e1;
 }
 
-/* Result Presentation (Clean Executive Style) */
+/* Result Presentation */
 .result-card-container {
   display: flex;
   flex-direction: column;
@@ -634,3 +659,197 @@ body {
     height: 480px;
   }
 }
+
+/* ============================================================================
+   GESTURE DRONE FLIGHT COCKPIT HUD
+   ============================================================================ */
+.gesture-hud-badge {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  background: rgba(11, 19, 38, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 12px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.6), 0 0 20px rgba(56, 189, 248, 0.15);
+  pointer-events: none;
+  z-index: 10;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fadeIn 0.3s ease;
+}
+
+.gesture-hud-badge.action-triggered {
+  border-color: #38bdf8;
+  box-shadow: 0 0 30px rgba(56, 189, 248, 0.5), 0 10px 25px rgba(0,0,0,0.7);
+  transform: scale(1.04);
+}
+
+.gesture-hud-icon {
+  font-size: 1.6rem;
+  line-height: 1;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));
+}
+
+.gesture-hud-details {
+  display: flex;
+  flex-direction: column;
+}
+
+.gesture-hud-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+  text-transform: uppercase;
+}
+
+.gesture-hud-sub {
+  font-size: 0.68rem;
+  color: #94a3b8;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-top: 2px;
+}
+
+.gesture-hud-badge.action-triggered .gesture-hud-sub {
+  color: #34d399;
+}
+
+.pulse-dot.blue {
+  background-color: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.6);
+}
+
+/* Drone FPV Picture-in-Picture Overlay */
+.drone-fpv-pip {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  width: 240px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.65);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  z-index: 35;
+  cursor: pointer;
+  transition: width 0.25s ease, transform 0.2s ease;
+}
+
+.drone-fpv-pip:hover {
+  border-color: #38bdf8;
+}
+
+.drone-fpv-pip.expanded {
+  width: 480px;
+}
+
+.drone-fpv-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #e2e8f0;
+  background: rgba(2, 6, 23, 0.75);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+}
+
+.drone-fpv-stage {
+  position: relative;
+  width: 100%;
+  height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #020617;
+}
+
+.drone-fpv-pip.expanded .drone-fpv-stage {
+  height: 360px;
+}
+
+.drone-fpv-pip img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 0.2s ease;
+}
+
+.drone-rotate-btn {
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.65rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drone-rotate-btn:hover {
+  background: rgba(56, 189, 248, 0.3);
+}
+
+.emergency-stop-pill {
+  background: rgba(220, 38, 38, 0.22) !important;
+  border: 1.5px solid rgba(248, 113, 113, 0.75) !important;
+  color: #fecaca !important;
+  font-weight: 700 !important;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.emergency-stop-pill:hover {
+  background: rgba(220, 38, 38, 0.45) !important;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.55);
+  color: #ffffff !important;
+}
+
+.emergency-stop-pill:active {
+  transform: scale(0.96);
+}
+
+.drone-trim-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background: rgba(2, 6, 23, 0.88);
+  border-top: 1px solid rgba(148, 163, 184, 0.15);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.64rem;
+  color: #94a3b8;
+}
+
+.drone-trim-btns {
+  display: flex;
+  gap: 3px;
+}
+
+.trim-btn {
+  background: rgba(56, 189, 248, 0.14);
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 0.64rem;
+  cursor: pointer;
+}
+
+.trim-btn:hover {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+

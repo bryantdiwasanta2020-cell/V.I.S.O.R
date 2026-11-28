@@ -7,14 +7,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="visor.css">
+  <link rel="stylesheet" href="visor.css?v=2.9">
+
+  <!-- Real-Time On-Device Object & Face Detection Engines (100% Offline Local Bundle) -->
+  <script src="/vendor/tf.min.js"></script>
+  <script src="/vendor/blazeface.js"></script>
+  <script src="/vendor/coco-ssd.min.js"></script>
+
+  <!-- face-api.js (Local ResNet-34 128-D Deep Face Embedding Engine) -->
+  <script src="face-api.js"></script>
+
+  <!-- ONNX Runtime Web Engine (YOLO Neural Engine for Browser GPU/WASM) -->
+  <script src="/vendor/ort.min.js"></script>
+
+  <!-- OpenCV.js WebAssembly Engine (Universal Contour & Motion Tracking) -->
+  <script async src="/vendor/opencv.js"></script>
+
+  <!-- MediaPipe Hands Engine (Zero-Latency 3D Hand Skeleton & Gesture Tracking) -->
+  <script src="/vendor/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="/vendor/mediapipe/hands.js" crossorigin="anonymous"></script>
 </head>
 <body>
   <div class="studio-app-container">
-    <!-- Clean Minimalist Header -->
+    <!-- Clean Minimalist Header (Tanpa Ikon V) -->
     <header class="studio-header">
       <div class="brand-group">
-        <div class="brand-badge">V</div>
         <div class="brand-text">
           <h1 class="brand-title">V.I.S.O.R.</h1>
           <span class="brand-tagline">Visual Intelligence & Spatial Observation Recon</span>
@@ -22,15 +39,31 @@
       </div>
 
       <div class="status-group">
-        <div class="status-pill">
+        <div class="status-pill" id="cameraStatusPill">
           <span class="pulse-dot green" id="cameraStatusDot"></span>
           <span id="cameraStatusText">FaceTime HD · Siaga</span>
         </div>
-        <div class="status-pill">
-          <span class="status-label">Model:</span>
-          <span class="status-val" id="modelActiveBadge">Gemini Flash Lite (Python)</span>
+        <div class="status-pill" id="trackerStatusPill">
+          <span class="status-label">Pelacak Live:</span>
+          <span class="status-val link" id="trackerBadge">Memuat Model...</span>
         </div>
-        <div class="status-pill">
+        <div class="status-pill" id="modelStatusPill">
+          <span class="status-label">Model:</span>
+          <span class="status-val" id="modelActiveBadge">Gemini Flash Lite</span>
+        </div>
+        <div class="status-pill face-id-pill" id="faceIdPill" style="cursor: pointer;" title="Klik untuk mendaftarkan / merekam profil wajah Sir Bryant">
+          <span class="status-label">Face ID:</span>
+          <span class="status-val link" id="faceIdStatusText">Daftarkan Wajah</span>
+        </div>
+        <div class="status-pill gesture-control-pill" id="gestureControlPill" style="cursor: pointer;" title="Klik untuk mengaktifkan / menonaktifkan Kontrol Gestur Drone">
+          <span class="pulse-dot green" id="gestureStatusDot"></span>
+          <span class="status-label">Gestur Drone:</span>
+          <span class="status-val link" id="gestureStatusText">Siaga (Aktif)</span>
+        </div>
+        <button type="button" class="status-pill emergency-stop-pill" id="droneEmergencyBtn" title="Klik / Tekan X untuk Mendarat Darurat Halus (Shift+X untuk Matikan Motor Seketika)">
+          🪂 DARURAT LAND (X)
+        </button>
+        <div class="status-pill" id="sonaBridgePill">
           <span class="status-label">Sona Bridge:</span>
           <span class="status-val link" id="sonaLinkStatus">Port 3000</span>
         </div>
@@ -39,10 +72,12 @@
 
     <!-- Main Workspace (Dual-Pane Split) -->
     <main class="studio-workspace">
-      <!-- LEFT PANE: Clean Camera Feed -->
+      <!-- LEFT PANE: Full Camera Feed with Real-Time Bounding Box Tracking -->
       <section class="camera-pane">
-        <div class="camera-viewport-card" id="cameraViewportCard">
+        <div class="camera-viewport-card" id="cameraViewportCard" title="Klik layar atau tekan Spasi untuk memindai">
           <video id="webcam" autoplay playsinline muted></video>
+          <!-- Real-Time Object Tracking Canvas Overlay -->
+          <canvas id="trackingCanvas"></canvas>
           <canvas id="snapshotCanvas" style="display: none;"></canvas>
 
           <!-- Subtle Frame Guide (Only shown during scan) -->
@@ -51,37 +86,68 @@
           <!-- Subtle Shutter Flash -->
           <div class="shutter-flash" id="shutterFlash"></div>
 
-          <!-- Camera Badge Bottom-Left -->
-          <div class="camera-floating-badge" id="cameraResBadge">1280 × 720 HD</div>
-        </div>
-
-        <!-- Mode Selector & Trigger Bar -->
-        <div class="camera-controls-bar">
-          <div class="mode-chips">
-            <button type="button" class="mode-chip active" data-mode="tactical">
-              <span>🔍</span> Objek & Layar
-            </button>
-            <button type="button" class="mode-chip" data-mode="sketch">
-              <span>📄</span> Catatan & Sketsa
-            </button>
-            <button type="button" class="mode-chip" data-mode="presence">
-              <span>👤</span> Presensi Sir Bryant
-            </button>
+          <!-- Face ID Enrollment Overlay Banner -->
+          <div class="face-id-overlay" id="faceIdOverlay" style="display: none;">
+            <div class="face-id-card">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span style="font-size: 1.4rem;">🔒</span>
+                <h4 id="faceIdOverlayTitle" style="margin: 0; font-size: 1.05rem; font-weight: 700; color: #fef08a;">Merekam Biometrik Wajah 128-D</h4>
+              </div>
+              <p id="faceIdOverlaySub" style="font-size: 0.8rem; color: #94a3b8; margin: 4px 0 8px;">Tatap kamera santai...</p>
+              <div class="face-id-progress-bar" style="width: 100%; height: 6px; background: rgba(255, 255, 255, 0.1); border-radius: 9999px; overflow: hidden;">
+                <div class="face-id-progress-fill" id="faceIdProgressFill" style="height: 100%; width: 0%; background: linear-gradient(90deg, #eab308, #f59e0b); border-radius: 9999px; transition: width 0.15s ease;"></div>
+              </div>
+              <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-top: 10px;">
+                <span id="faceIdStepText" style="font-size: 0.75rem; color: #cbd5e1; font-weight: 500;">Langkah 1/3: Tatap Lurus</span>
+                <button type="button" id="btnCancelEnroll" style="background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15); color: #94a3b8; font-size: 0.75rem; padding: 4px 10px; border-radius: 6px; cursor: pointer;">Batal</button>
+              </div>
+            </div>
           </div>
 
-          <button type="button" class="btn-scan-main" id="scanBtn">
-            <span>📸</span>
-            <span>Pindai (Tekan Spasi)</span>
-          </button>
+          <!-- Gesture HUD Floating Cockpit Card -->
+          <div class="gesture-hud-badge" id="gestureHudBadge" style="display: none;">
+            <div class="gesture-hud-icon" id="gestureHudIcon">🖐️</div>
+            <div class="gesture-hud-details">
+              <div class="gesture-hud-title" id="gestureHudTitle">OPEN PALM</div>
+              <div class="gesture-hud-sub" id="gestureHudSub">DRONE HOVER · SIAGA</div>
+            </div>
+            <div class="gesture-hud-pulse" id="gestureHudPulse"></div>
+          </div>
+
+          <!-- Camera Badge Bottom-Left -->
+          <div class="camera-floating-badge" id="cameraResBadge">1280 × 720 HD · Tekan Spasi untuk Pindai</div>
+
+          <!-- Drone Live FPV Picture-in-Picture Feed (Bottom-Right) -->
+          <div class="drone-fpv-pip" id="droneFpvPip" style="display: none;" title="Klik gambar untuk memperbesar/mengecilkan Kamera Drone FPV">
+            <div class="drone-fpv-header">
+              <span class="pulse-dot green" style="width: 7px; height: 7px;"></span>
+              <span id="droneFpvLabel">DRONE FPV</span>
+              <button type="button" id="droneRotateBtn" class="drone-rotate-btn" title="Putar Orientasi Kamera 90°">🔄 0°</button>
+              <button type="button" id="droneScanBtn" class="drone-rotate-btn" title="Pindai Gambar Kamera Drone dengan AI Vision">📷 Scan</button>
+              <span id="droneBatLabel" style="margin-left: auto; color: #34d399;">BAT</span>
+            </div>
+            <div class="drone-fpv-stage">
+              <img id="droneFpvImg" alt="Drone FPV Live Stream" />
+            </div>
+            <div class="drone-trim-bar" id="droneTrimBar" title="Setel penyeimbang halus (Live Trim) jika drone hanyut">
+              <span id="droneTrimReadout">TRIM R:0 P:0</span>
+              <div class="drone-trim-btns">
+                <button type="button" class="trim-btn" data-r="-1" data-p="0" title="Trim Kiri">◀</button>
+                <button type="button" class="trim-btn" data-r="1" data-p="0" title="Trim Kanan">▶</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="1" title="Trim Maju">▲</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="-1" title="Trim Mundur">▼</button>
+                <button type="button" class="trim-btn" data-reset="1" title="Reset Trim ke 0">↺</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- RIGHT PANE: Clean Inspection & Intelligence Card -->
+      <!-- RIGHT PANE: Inspection & Results Card -->
       <section class="inspector-pane">
         <div class="inspector-card">
           <div class="inspector-header">
             <div class="header-left">
-              <span class="inspector-icon">✦</span>
               <h2>Hasil Pengamatan Visual</h2>
             </div>
             <span class="latency-badge" id="latencyBadge">Menunggu Pemindaian</span>
@@ -89,20 +155,19 @@
 
           <div class="inspector-content" id="inspectorContent">
             <div class="empty-state">
-              <div class="empty-icon">📷</div>
-              <h3>Kamera Standby</h3>
-              <p>Arahkan kamera ke buku catatan, sketsa kertas, layar HP, atau benda di meja kerja Anda.</p>
-              <div class="empty-hint">Tekan tombol <strong>Pindai</strong> atau tekan tombol <strong>[ SPASI ]</strong> di keyboard.</div>
+              <h3>Kamera Siaga</h3>
+              <p>Arahkan kamera ke objek kerja, catatan, sketsa, layar, atau hadapkan ke diri Anda.</p>
+              <div class="empty-hint">Tekan <strong>[ SPASI ]</strong> atau klik layar kamera untuk memindai.</div>
             </div>
           </div>
 
-          <!-- Bottom Action Bar -->
+          <!-- Bottom Action Bar (Tanpa Ikon Emoji) -->
           <div class="inspector-footer">
             <button type="button" class="btn-copy-result" id="copyBtn" disabled>
-              <span>📋</span> Salin Hasil
+              Salin Hasil
             </button>
             <button type="button" class="btn-send-sona" id="dispatchSonaBtn" disabled>
-              <span>📡</span> Kirim ke Rumah Sona
+              Kirim ke Rumah Sona
             </button>
           </div>
         </div>
@@ -110,6 +175,6 @@
     </main>
   </div>
 
-  <script src="visor.js"></script>
+  <script src="visor.js?v=3.9"></script>
 </body>
 </html>

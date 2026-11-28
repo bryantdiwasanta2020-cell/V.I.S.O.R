@@ -169,12 +169,10 @@ async function callOpenRouterVision(base64Data, promptText, modelName = 'qwen/qw
  */
 async function analyzeImageWithCascade(base64Data, promptText) {
   const attempts = [
-    { name: 'Gemini 1.5 Flash 8B (Ultra-Light)', fn: () => callGeminiVision(base64Data, promptText, 'gemini-1.5-flash-8b') },
-    { name: 'Gemini 2.0 Flash (Fast)', fn: () => callGeminiVision(base64Data, promptText, 'gemini-2.0-flash') },
-    { name: 'Gemini 1.5 Flash', fn: () => callGeminiVision(base64Data, promptText, 'gemini-1.5-flash') },
-    { name: 'Gemini 3.8 Flash', fn: () => callGeminiVision(base64Data, promptText, 'gemini-3.8-flash') },
-    { name: 'OpenRouter Qwen 2.5 VL (Free)', fn: () => callOpenRouterVision(base64Data, promptText, 'qwen/qwen-2.5-vl-72b-instruct:free') },
-    { name: 'OpenRouter Llama 3.2 Vision (Free)', fn: () => callOpenRouterVision(base64Data, promptText, 'meta-llama/llama-3.2-11b-vision-instruct:free') }
+    { name: 'Gemini Flash Lite (Ultra-Fast)', fn: () => callGeminiVision(base64Data, promptText, 'gemini-flash-lite-latest') },
+    { name: 'Gemini 3.5 Flash Lite', fn: () => callGeminiVision(base64Data, promptText, 'gemini-3.5-flash-lite') },
+    { name: 'Gemini 2.5 Flash Lite', fn: () => callGeminiVision(base64Data, promptText, 'gemini-2.5-flash-lite') },
+    { name: 'Gemini 3.8 Flash', fn: () => callGeminiVision(base64Data, promptText, 'gemini-3.8-flash') }
   ];
 
   let lastError = null;

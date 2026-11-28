@@ -1,26 +1,7 @@
-# Environment Variables (Sangat penting agar API key tidak bocor ke GitHub)
 .env
-.env.local
-
-# Python
 __pycache__/
-*.py[cod]
-*$py.class
-venv/
-.venv/
-env/
-
-# Node
+*.pyc
 node_modules/
-npm-debug.log*
-
-# System
 .DS_Store
-Thumbs.db
-
-# Snapshots / Local Captures
-snapshots/
-*.jpg
-*.jpeg
-*.png
+drone_trim.json
 
