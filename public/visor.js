@@ -2614,27 +2614,51 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   const trimReadout = document.getElementById('droneTrimReadout');
+  const fmtTrim = (v) => ((v || 0) >= 0 ? '+' + (v || 0) : String(v));
   const updateTrimUI = (t) => {
     if (trimReadout && t) {
-      trimReadout.textContent = `TRIM R:${t.roll >= 0 ? '+' + t.roll : t.roll} P:${t.pitch >= 0 ? '+' + t.pitch : t.pitch}`;
+      trimReadout.textContent = `TRIM R:${fmtTrim(t.roll)} P:${fmtTrim(t.pitch)} G:${fmtTrim(t.throttle)} Y:${fmtTrim(t.yaw)}`;
     }
   };
+  const postTrim = async (body) => {
+    try {
+      const r = await fetch('/api/drone/trim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const d = await r.json();
+      if (d.trim) updateTrimUI(d.trim);
+    } catch (_) {}
+  };
   document.querySelectorAll('.trim-btn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
+    btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const body = btn.dataset.reset
         ? { reset: true }
-        : { rollDelta: parseInt(btn.dataset.r || '0', 10), pitchDelta: parseInt(btn.dataset.p || '0', 10) };
-      try {
-        const r = await fetch('/api/drone/trim', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        const d = await r.json();
-        if (d.trim) updateTrimUI(d.trim);
-      } catch (_) {}
+        : {
+            rollDelta: parseInt(btn.dataset.r || '0', 10),
+            pitchDelta: parseInt(btn.dataset.p || '0', 10),
+            throttleDelta: parseInt(btn.dataset.t || '0', 10),
+            yawDelta: parseInt(btn.dataset.y || '0', 10)
+          };
+      postTrim(body);
     });
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!e.shiftKey || e.repeat) return;
+    const tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    let body = null;
+    if (e.key === 'ArrowUp') body = { throttleDelta: 1 };
+    else if (e.key === 'ArrowDown') body = { throttleDelta: -1 };
+    else if (e.key === 'ArrowLeft') body = { yawDelta: -1 };
+    else if (e.key === 'ArrowRight') body = { yawDelta: 1 };
+    else if (e.key === 'r' || e.key === 'R') body = { reset: true };
+    if (!body) return;
+    e.preventDefault();
+    postTrim(body);
   });
 
   const syncDroneStatus = async () => {

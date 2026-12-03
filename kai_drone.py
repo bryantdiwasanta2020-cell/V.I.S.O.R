@@ -47,13 +47,14 @@ class KaiDroneController:
         # Live Software Trim (loaded from drone_trim.json if present)
         self.trim_roll = 0
         self.trim_pitch = 0
+        self.trim_throttle = 0
         self.trim_yaw = 0
         self._load_trim()
 
         # Authentic packets from Sir Bryant's KAI FPV capture (100% verified 20-byte protocol)
         # Format: 66 14 [roll] [pitch] [throttle] [yaw] [flags1] [flags2] [00*10] [checksum] 99
         self.packet_heartbeat = bytes.fromhex("cc 5a 01 82 02 36 b7")
-        self.packet_resting   = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw, 0x00)
+        self.packet_resting   = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw, 0x00)
         # flags1=0x01 is a one-key takeoff/land TOGGLE, not a dedicated land packet.
         # The two packets are identical on purpose; execute_command() guards which state may send it.
         self.packet_takeoff   = bytes.fromhex("66 14 80 80 80 80 01 00 00 00 00 00 00 00 00 00 00 00 01 99")
@@ -252,31 +253,35 @@ class KaiDroneController:
                     d = json.load(f)
                 self.trim_roll = max(-20, min(20, int(d.get("roll", 0))))
                 self.trim_pitch = max(-20, min(20, int(d.get("pitch", 0))))
+                self.trim_throttle = max(-20, min(20, int(d.get("throttle", 0))))
                 self.trim_yaw = max(-20, min(20, int(d.get("yaw", 0))))
         except Exception:
             pass
 
-    def set_trim(self, roll_delta=0, pitch_delta=0, reset=False):
+    def set_trim(self, roll_delta=0, pitch_delta=0, throttle_delta=0, yaw_delta=0, reset=False):
         with self.lock:
             if reset:
                 self.trim_roll = 0
                 self.trim_pitch = 0
+                self.trim_throttle = 0
                 self.trim_yaw = 0
             else:
                 self.trim_roll = max(-20, min(20, self.trim_roll + int(roll_delta)))
                 self.trim_pitch = max(-20, min(20, self.trim_pitch + int(pitch_delta)))
+                self.trim_throttle = max(-20, min(20, self.trim_throttle + int(throttle_delta)))
+                self.trim_yaw = max(-20, min(20, self.trim_yaw + int(yaw_delta)))
             self.packet_resting = self._calc_dynamic_packet(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw, 0x00
+                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw, 0x00
             )
             if self.action_reset_timer is None:
                 self.current_packet = self.packet_resting
         try:
             with open(TRIM_FILE, "w") as f:
-                json.dump({"roll": self.trim_roll, "pitch": self.trim_pitch, "yaw": self.trim_yaw}, f)
+                json.dump({"roll": self.trim_roll, "pitch": self.trim_pitch, "throttle": self.trim_throttle, "yaw": self.trim_yaw}, f)
         except Exception:
             pass
-        print(f"⚖️ [KaiDrone Trim] Roll={self.trim_roll:+d}, Pitch={self.trim_pitch:+d}")
-        return {"roll": self.trim_roll, "pitch": self.trim_pitch}
+        print(f"⚖️ [KaiDrone Trim] Roll={self.trim_roll:+d}, Pitch={self.trim_pitch:+d}, Gas={self.trim_throttle:+d}, Yaw={self.trim_yaw:+d}")
+        return {"roll": self.trim_roll, "pitch": self.trim_pitch, "throttle": self.trim_throttle, "yaw": self.trim_yaw}
 
     def get_status(self):
         now = time.time()
@@ -288,7 +293,7 @@ class KaiDroneController:
             "hasVideo": has_video,
             "frameSeq": self.frame_seq,
             "battery": self.battery_level,
-            "trim": {"roll": self.trim_roll, "pitch": self.trim_pitch}
+            "trim": {"roll": self.trim_roll, "pitch": self.trim_pitch, "throttle": self.trim_throttle, "yaw": self.trim_yaw}
         }
 
     def _calc_dynamic_packet(self, r, p, t, y, f1=0x00, f2=0x00):
@@ -440,18 +445,18 @@ class KaiDroneController:
 
         elif cmd.startswith("left"):
             return self._execute_braked_maneuver(
-                128 + self.trim_roll - INDOOR_TILT, 128 + self.trim_pitch, 128, 128 + self.trim_yaw,
+                128 + self.trim_roll - INDOOR_TILT, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw,
                 128 + self.trim_roll + BRAKE_TILT, 128 + self.trim_pitch, "strafe_left"
             )
         elif cmd.startswith("right"):
             return self._execute_braked_maneuver(
-                128 + self.trim_roll + INDOOR_TILT, 128 + self.trim_pitch, 128, 128 + self.trim_yaw,
+                128 + self.trim_roll + INDOOR_TILT, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw,
                 128 + self.trim_roll - BRAKE_TILT, 128 + self.trim_pitch, "strafe_right"
             )
         elif cmd.startswith("forward"):
             # Standard pitch axis: > 128 pitches forward, no reverse brake
             return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch + INDOOR_TILT, 128, 128 + self.trim_yaw,
+                128 + self.trim_roll, 128 + self.trim_pitch + INDOOR_TILT, 128 + self.trim_throttle, 128 + self.trim_yaw,
                 None, None, "forward"
             )
         elif cmd.startswith("back"):
@@ -460,22 +465,22 @@ class KaiDroneController:
             return {"success": True, "action": "hover_no_reverse"}
         elif cmd.startswith("up"):
             return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128 + INDOOR_THROTTLE, 128 + self.trim_yaw,
+                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle + INDOOR_THROTTLE, 128 + self.trim_yaw,
                 None, None, "climb"
             )
         elif cmd.startswith("down"):
             return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128 - INDOOR_THROTTLE, 128 + self.trim_yaw,
+                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle - INDOOR_THROTTLE, 128 + self.trim_yaw,
                 None, None, "descend"
             )
         elif cmd.startswith("cw"):
             return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw + INDOOR_TILT,
+                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw + INDOOR_TILT,
                 None, None, "yaw_cw"
             )
         elif cmd.startswith("ccw"):
             return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw - INDOOR_TILT,
+                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw - INDOOR_TILT,
                 None, None, "yaw_ccw"
             )
 
@@ -491,7 +496,7 @@ class KaiDroneController:
         def _apply_brake():
             if BRAKE_DURATION > 0 and brake_r is not None and brake_p is not None:
                 with self.lock:
-                    self.current_packet = self._calc_dynamic_packet(brake_r, brake_p, 128, 128 + self.trim_yaw, 0x00)
+                    self.current_packet = self._calc_dynamic_packet(brake_r, brake_p, 128 + self.trim_throttle, 128 + self.trim_yaw, 0x00)
                 self.action_reset_timer = threading.Timer(BRAKE_DURATION, self._reset_to_hover)
                 self.action_reset_timer.start()
             else:

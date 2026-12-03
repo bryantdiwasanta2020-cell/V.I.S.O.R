@@ -240,6 +240,8 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
                 trim_state = kai_drone_ctrl.set_trim(
                     roll_delta=payload.get("rollDelta", 0),
                     pitch_delta=payload.get("pitchDelta", 0),
+                    throttle_delta=payload.get("throttleDelta", 0),
+                    yaw_delta=payload.get("yawDelta", 0),
                     reset=bool(payload.get("reset", False))
                 )
                 self.send_json_response(200, {"success": True, "trim": trim_state})

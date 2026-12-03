@@ -129,14 +129,18 @@
             <div class="drone-fpv-stage">
               <img id="droneFpvImg" alt="Drone FPV Live Stream" />
             </div>
-            <div class="drone-trim-bar" id="droneTrimBar" title="Setel penyeimbang halus (Live Trim) jika drone hanyut">
-              <span id="droneTrimReadout">TRIM R:0 P:0</span>
+            <div class="drone-trim-bar" id="droneTrimBar" title="Setel penyeimbang halus (Live Trim). Keyboard: Shift+↑/↓ gas, Shift+←/→ yaw, Shift+R reset">
+              <span id="droneTrimReadout">TRIM R:0 P:0 G:0 Y:0</span>
               <div class="drone-trim-btns">
-                <button type="button" class="trim-btn" data-r="-1" data-p="0" title="Trim Kiri">◀</button>
-                <button type="button" class="trim-btn" data-r="1" data-p="0" title="Trim Kanan">▶</button>
-                <button type="button" class="trim-btn" data-r="0" data-p="1" title="Trim Maju">▲</button>
-                <button type="button" class="trim-btn" data-r="0" data-p="-1" title="Trim Mundur">▼</button>
-                <button type="button" class="trim-btn" data-reset="1" title="Reset Trim ke 0">↺</button>
+                <button type="button" class="trim-btn" data-r="-1" data-p="0" data-t="0" data-y="0" title="Trim Kiri">◀</button>
+                <button type="button" class="trim-btn" data-r="1" data-p="0" data-t="0" data-y="0" title="Trim Kanan">▶</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="1" data-t="0" data-y="0" title="Trim Maju">▲</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="-1" data-t="0" data-y="0" title="Trim Mundur">▼</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="0" data-t="1" data-y="0" title="Trim Gas Naik">G+</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="0" data-t="-1" data-y="0" title="Trim Gas Turun">G-</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="0" data-t="0" data-y="-1" title="Trim Yaw Kiri">Y-</button>
+                <button type="button" class="trim-btn" data-r="0" data-p="0" data-t="0" data-y="1" title="Trim Yaw Kanan">Y+</button>
+                <button type="button" class="trim-btn" data-reset="1" title="Reset Trim ke 0">0</button>
               </div>
             </div>
           </div>
