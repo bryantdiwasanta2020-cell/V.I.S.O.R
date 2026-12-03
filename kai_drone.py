@@ -54,6 +54,8 @@ class KaiDroneController:
         # Format: 66 14 [roll] [pitch] [throttle] [yaw] [flags1] [flags2] [00*10] [checksum] 99
         self.packet_heartbeat = bytes.fromhex("cc 5a 01 82 02 36 b7")
         self.packet_resting   = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw, 0x00)
+        # flags1=0x01 is a one-key takeoff/land TOGGLE, not a dedicated land packet.
+        # The two packets are identical on purpose; execute_command() guards which state may send it.
         self.packet_takeoff   = bytes.fromhex("66 14 80 80 80 80 01 00 00 00 00 00 00 00 00 00 00 00 01 99")
         self.packet_land      = bytes.fromhex("66 14 80 80 80 80 01 00 00 00 00 00 00 00 00 00 00 00 01 99")
 
@@ -333,7 +335,7 @@ class KaiDroneController:
             except Exception:
                 time.sleep(0.05)
 
-    def execute_command(self, cmd_str):
+    def execute_command(self, cmd_str, force=False):
         cmd = cmd_str.strip().lower()
         print(f"🛸 [KaiDrone] Executing flight command: \"{cmd}\"")
 
@@ -356,6 +358,9 @@ class KaiDroneController:
             return {"success": True, "action": "calibrate"}
 
         elif cmd == "takeoff":
+            if self.is_flying:
+                print("🛸 [KaiDrone] 🛡️ Takeoff ignored: sudah terbang.")
+                return {"success": True, "action": "already_flying", "ignored": True}
             now = time.time()
             if now - self.last_toggle_time < 2.2:
                 print("🛸 [KaiDrone] 🛡️ Anti-Bounce: Mengabaikan takeoff terlalu cepat (< 2.2s).")
@@ -378,6 +383,9 @@ class KaiDroneController:
             return {"success": True, "action": "takeoff"}
 
         elif cmd == "land":
+            if not self.is_flying and not force:
+                print("🛸 [KaiDrone] 🛡️ Land ignored: drone sudah di tanah (toggle 0x01 bisa memicu takeoff). Gunakan force=true untuk toggle paksa.")
+                return {"success": True, "action": "already_landed", "ignored": True}
             now = time.time()
             if now - self.last_toggle_time < 2.2:
                 print("🛸 [KaiDrone] 🛡️ Anti-Bounce: Mengabaikan land terlalu cepat (< 2.2s).")
@@ -399,17 +407,20 @@ class KaiDroneController:
             return {"success": True, "action": "land"}
 
         elif cmd in ("stop", "emergency", "soft_land"):
+            # Emergency always runs, even if is_flying is wrong after a restart.
+            # Never use the 0x01 toggle here so it cannot arm/take off from the ground.
+            was_flying = self.is_flying
             self.is_flying = False
             self.last_toggle_time = time.time()
-            # Controlled fast descent (throttle=48 for 1.1s) then soft land pulse (prevents hard crash!)
+            # Controlled fast descent (throttle=48 for 1.1s), then motor stop (0x02).
             with self.lock:
                 self.current_packet = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 48, 128 + self.trim_yaw, 0x00)
-            print("🛸 [KaiDrone] 🪂 SOFT EMERGENCY LANDING: Fast controlled descent (1.1s)...")
+            print(f"🛸 [KaiDrone] 🪂 SOFT EMERGENCY LANDING: descent 1.1s (was_flying={was_flying})...")
 
             def _soft_touchdown():
                 with self.lock:
-                    self.current_packet = self.packet_land
-                print("🛸 [KaiDrone] 🛬 Soft Landing Pulse (0.45s)...")
+                    self.current_packet = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw, 0x02)
+                print("🛸 [KaiDrone] 🛑 Emergency motor stop (0x02, 0.45s)...")
                 self.action_reset_timer = threading.Timer(0.45, self._reset_to_hover)
                 self.action_reset_timer.start()
 

@@ -1554,7 +1554,7 @@ class VisorStudioController {
     fetch('/api/drone/command', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: cmd })
+      body: JSON.stringify({ command: cmd, force: true })
     }).catch(() => {});
   }
 
@@ -1607,29 +1607,47 @@ class VisorStudioController {
       }, 500);
     }
 
-    if (cmd === 'takeoff') this.droneIsFlying = true;
-    if (cmd === 'land') {
-      this.droneIsFlying = false;
-      this.lastLandTime = now;
-    }
-
     console.log(`🛸 [V.I.S.O.R. Gesture] Eksekusi Perintah Drone: "${cmd}" (Gestur: ${gestureName})`);
 
-    // 1. Dispatch to Tello Simulator (Port 8891)
-    fetch(`http://localhost:8891/api/command?cmd=${encodeURIComponent(cmd)}`).catch(() => {});
-
-    // 2. Dispatch to Sona Core (Port 3000)
     fetch('/api/drone/command', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ command: cmd })
-    }).catch(() => {
-      fetch('http://localhost:3000/api/drone/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: cmd })
-      }).catch(() => {});
-    });
+    })
+      .then((res) => res.json())
+      .then((data) => this.applyDroneCommandResult(cmd, data))
+      .catch(() => {
+        console.warn('🛸 [V.I.S.O.R.] Server drone tidak tersambung. Perintah tidak dikirim.');
+        this.updateGestureHud('OFFLINE', 'Server Drone Tidak Tersambung', '📡');
+      });
+  }
+
+  applyDroneCommandResult(cmd, data) {
+    if (!data || typeof data !== 'object') return;
+
+    if (data.success === false) {
+      console.warn(`🛸 [V.I.S.O.R.] Perintah "${cmd}" gagal:`, data.error || 'unknown');
+      this.updateGestureHud('ERROR', 'Perintah Drone Gagal', '⚠️');
+      return;
+    }
+
+    if (data.ignored) {
+      if (data.action === 'already_flying') {
+        this.droneIsFlying = true;
+        this.updateGestureHud('HOVER', 'Drone Sudah Terbang · Perintah Diabaikan', '🛸');
+      } else if (data.action === 'already_landed') {
+        this.droneIsFlying = false;
+        this.updateGestureHud('SAFE', 'Drone Sudah di Tanah · Perintah Diabaikan', '🛡️');
+      }
+      return;
+    }
+
+    if (data.action === 'takeoff') {
+      this.droneIsFlying = true;
+    } else if (data.action === 'land' || data.action === 'soft_emergency_land' || data.action === 'hard_kill') {
+      this.droneIsFlying = false;
+      if (data.action === 'land') this.lastLandTime = Date.now();
+    }
   }
 
   drawHandSkeleton(ctx, lm, width, height) {
@@ -2619,11 +2637,14 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  setInterval(async () => {
+  const syncDroneStatus = async () => {
     try {
       const res = await fetch('/api/drone/status');
       if (!res.ok) return;
       const st = await res.json();
+      if (window.visor && typeof st.isFlying === 'boolean') {
+        window.visor.droneIsFlying = st.isFlying;
+      }
       if (st.trim) updateTrimUI(st.trim);
       if (batLabel && st.battery != null) {
         batLabel.textContent = `BAT ${st.battery}/4`;
@@ -2640,5 +2661,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fpvStreamActive = false;
       }
     } catch (_) {}
-  }, 1500);
+  };
+  syncDroneStatus();
+  setInterval(syncDroneStatus, 1500);
 });

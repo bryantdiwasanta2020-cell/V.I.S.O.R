@@ -50,6 +50,19 @@ load_env()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 SONA_CORE_URL = os.environ.get("SONA_CORE_URL", "http://localhost:3000")
 
+# Browser origins allowed to call the API. Override with a comma-separated
+# VISOR_ALLOWED_ORIGINS env var. Requests with no Origin header (curl, native
+# clients, same-origin <img>) are still allowed; cross-site browser calls are not.
+DEFAULT_ALLOWED_ORIGINS = {
+    "http://localhost:4000",
+    "http://127.0.0.1:4000",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+}
+ALLOWED_ORIGINS = {
+    o.strip() for o in os.environ.get("VISOR_ALLOWED_ORIGINS", "").split(",") if o.strip()
+} or DEFAULT_ALLOWED_ORIGINS
+
 # Primary and Fallback Models verified on Google Gemini API
 VISION_MODELS = [
     {"name": "Gemini Flash Lite (Ultra-Fast)", "id": "gemini-flash-lite-latest"},
@@ -136,18 +149,31 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
         self.send_header("Expires", "0")
         super().end_headers()
 
+    def _origin_allowed(self):
+        origin = self.headers.get("Origin")
+        return not origin or origin in ALLOWED_ORIGINS
+
     def do_OPTIONS(self):
+        if not self._origin_allowed():
+            self.send_json_response(403, {"error": "Origin not allowed"})
+            return
         self.send_response(200)
         self.send_cors_headers()
         self.end_headers()
 
     def send_cors_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin and origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def do_GET(self):
         path_only = self.path.split("?")[0]
+        if path_only.startswith("/api/") and not self._origin_allowed():
+            self.send_json_response(403, {"error": "Origin not allowed"})
+            return
         if path_only == "/api/drone/status":
             status = kai_drone_ctrl.get_status() if kai_drone_ctrl else {"connected": False, "hasVideo": False}
             self.send_json_response(200, status)
@@ -190,13 +216,17 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        if self.path == "/api/analyze":
+        if not self._origin_allowed():
+            self.send_json_response(403, {"error": "Origin not allowed"})
+            return
+        path_only = self.path.split("?")[0]
+        if path_only == "/api/analyze":
             self.handle_analyze()
-        elif self.path == "/api/dispatch-sona":
+        elif path_only == "/api/dispatch-sona":
             self.handle_dispatch_sona()
-        elif self.path == "/api/drone/command":
+        elif path_only == "/api/drone/command":
             self.handle_drone_command()
-        elif self.path == "/api/drone/trim":
+        elif path_only == "/api/drone/trim":
             self.handle_drone_trim()
         else:
             self.send_error(404, "Endpoint not found")
@@ -224,10 +254,17 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
             body_bytes = self.rfile.read(content_length) if content_length > 0 else b"{}"
             payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
             cmd = payload.get("command", "")
-            print(f"🛸 [V.I.S.O.R. Drone] Perintah gestur diterima: \"{cmd}\"")
+            force = bool(payload.get("force", False))
+            print(f"🛸 [V.I.S.O.R. Drone] Perintah gestur diterima: \"{cmd}\" (force={force})")
+            result = {"success": True}
             if kai_drone_ctrl and cmd:
-                kai_drone_ctrl.execute_command(cmd)
-            self.send_json_response(200, {"success": True, "command": cmd})
+                result = kai_drone_ctrl.execute_command(cmd, force=force)
+            self.send_json_response(200, {
+                "success": result.get("success", True),
+                "command": cmd,
+                "action": result.get("action"),
+                "ignored": bool(result.get("ignored", False))
+            })
         except Exception as e:
             self.send_json_response(500, {"error": str(e)})
 
