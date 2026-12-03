@@ -130,7 +130,7 @@ class KaiDroneController:
     def _auth_handshake_loop(self):
         """Continuously maintains HTTP & persistent TCP 3333 CTP session with the drone."""
         pkt_access = self._build_ctp_packet("APP_ACCESS", {"errno": 0, "op": "PUT", "param": {"ver": "3", "type": "0"}})
-        pkt_stream = self._build_ctp_packet("OPEN_RT_STREAM", {"op": "PUT", "param": {"format": "0", "w": "640", "h": "480", "fps": "25", "rate": "0"}})
+        pkt_stream = self._build_ctp_packet("OPEN_RT_STREAM", {"op": "PUT", "param": {"format": "0", "w": "640", "h": "480", "fps": "25", "rate": "4000"}})
         pkt_ping   = self._build_ctp_packet("CTP_KEEP_ALIVE", {"op": "PUT", "param": {}})
         tcp_sock = None
 
@@ -197,7 +197,9 @@ class KaiDroneController:
                     continue
 
                 # Jieli AC79X 20-byte header: pkt[0] == 0x02 indicates JPEG frame data
-                payload = pkt[20:] if pkt[0] in (0x02, 0x03) else pkt
+                if pkt[0] != 0x02:
+                    continue
+                payload = pkt[20:]
 
                 soi = payload.find(b"\xff\xd8")
                 r_eoi = payload.rfind(b"\xff\xd9")
@@ -436,9 +438,10 @@ class KaiDroneController:
                 128 + self.trim_roll - BRAKE_TILT, 128 + self.trim_pitch, "strafe_right"
             )
         elif cmd.startswith("forward"):
+            # Standard pitch axis: > 128 pitches forward, no reverse brake
             return self._execute_braked_maneuver(
                 128 + self.trim_roll, 128 + self.trim_pitch + INDOOR_TILT, 128, 128 + self.trim_yaw,
-                128 + self.trim_roll, 128 + self.trim_pitch - BRAKE_TILT, "forward"
+                None, None, "forward"
             )
         elif cmd.startswith("back"):
             # Disabled per user request: hold steady hover instead of reversing
