@@ -1546,6 +1546,7 @@ class VisorStudioController {
     this.droneIsFlying = false;
     this.lastLandTime = Date.now();
     this.lastGestureDispatchTime = Date.now();
+    if (typeof window.visorSetManualFlyingState === 'function') window.visorSetManualFlyingState(false);
     this.updateGestureHud(
       'EMERGENCY',
       hardKill ? '🛑 KILL SWITCH · MOTOR MATI SEKETIKA' : '🪂 MENDARAT DARURAT HALUS...',
@@ -1560,22 +1561,25 @@ class VisorStudioController {
 
   dispatchDroneCommandThrottled(cmd, gestureName) {
     const now = Date.now();
-    // Allow takeoff/land/calibrate immediately with 1.2s safety gap; other commands 1.3s gap
-    const cooldown = (cmd === 'takeoff' || cmd === 'land' || cmd === 'calibrate') ? 1200 : 1300;
-    if (now - this.lastGestureDispatchTime < cooldown) return;
+    const isPanelOverride = Boolean(gestureName && gestureName.startsWith('PANEL_'));
+    // Panel taps are faster (0.8s) but still slower than the 0.55s maneuver pulse.
+    // Takeoff/land/calibrate keep the safer 1.2s gap even from the panel.
+    const isSafetyCmd = (cmd === 'takeoff' || cmd === 'land' || cmd === 'calibrate');
+    const cooldown = isSafetyCmd ? 1200 : (isPanelOverride ? 800 : 1300);
+    if (now - this.lastGestureDispatchTime < cooldown) return false;
 
     // BIOMETRIC OWNER SECURITY GUARD:
     // Only Sir Bryant (The Verified Owner) has authorization to pilot the drone!
-    // Physical keyboard controls (T, L, C) are authorized direct hardware overrides.
+    // Keyboard controls (T, L, C) and the on-screen control pad are authorized direct overrides.
     const isKeyboardOverride = Boolean(gestureName && gestureName.startsWith('KEYBOARD_'));
     const isOwnerEnrolled = Boolean(this.bryantDescriptor || this.bryantProfile);
-    if (isOwnerEnrolled && !isKeyboardOverride) {
+    if (isOwnerEnrolled && !isKeyboardOverride && !isPanelOverride) {
       const isOwnerPresent = this.activeTracks.some(t => t.isVerifiedBryant) || 
                              (Date.now() - (this.lastBryantSeenTime || 0) < 2500);
       if (!isOwnerPresent) {
         console.warn(`🔒 [V.I.S.O.R.] Flight command "${cmd}" rejected: Unauthorized stranger gesture. Sir Bryant (Owner) verification required!`);
         this.updateGestureHud('LOCKED', 'Akses Ditolak · Butuh Otorisasi Sir Bryant', '🔒');
-        return;
+        return false;
       }
 
       // Multi-Person Spatial Guard: If both Sir Bryant and a stranger are in frame,
@@ -1591,7 +1595,7 @@ class VisorStudioController {
         if (distToStranger < distToBryant * 0.70) {
           console.warn(`🔒 [V.I.S.O.R.] Hand gesture ignored: Hand belongs to stranger, not Sir Bryant!`);
           this.updateGestureHud('LOCKED', 'Gestur Milik Orang Lain · Diabaikan', '🔒');
-          return;
+          return false;
         }
       }
     }
@@ -1620,6 +1624,7 @@ class VisorStudioController {
         console.warn('🛸 [V.I.S.O.R.] Server drone tidak tersambung. Perintah tidak dikirim.');
         this.updateGestureHud('OFFLINE', 'Server Drone Tidak Tersambung', '📡');
       });
+    return true;
   }
 
   applyDroneCommandResult(cmd, data) {
@@ -1634,9 +1639,11 @@ class VisorStudioController {
     if (data.ignored) {
       if (data.action === 'already_flying') {
         this.droneIsFlying = true;
+        if (typeof window.visorSetManualFlyingState === 'function') window.visorSetManualFlyingState(true);
         this.updateGestureHud('HOVER', 'Drone Sudah Terbang · Perintah Diabaikan', '🛸');
       } else if (data.action === 'already_landed') {
         this.droneIsFlying = false;
+        if (typeof window.visorSetManualFlyingState === 'function') window.visorSetManualFlyingState(false);
         this.updateGestureHud('SAFE', 'Drone Sudah di Tanah · Perintah Diabaikan', '🛡️');
       }
       return;
@@ -1648,6 +1655,7 @@ class VisorStudioController {
       this.droneIsFlying = false;
       if (data.action === 'land') this.lastLandTime = Date.now();
     }
+    if (typeof window.visorSetManualFlyingState === 'function') window.visorSetManualFlyingState(this.droneIsFlying);
   }
 
   drawHandSkeleton(ctx, lm, width, height) {
@@ -2661,6 +2669,71 @@ document.addEventListener('DOMContentLoaded', () => {
     postTrim(body);
   });
 
+  const manualPad = document.getElementById('droneManualPad');
+  const manualToggle = document.getElementById('droneManualToggle');
+  if (manualPad) {
+    manualPad.addEventListener('click', (e) => e.stopPropagation());
+    let collapsed = false;
+    try { collapsed = localStorage.getItem('visorManualPadCollapsed') === '1'; } catch (_) {}
+    manualPad.classList.toggle('collapsed', collapsed);
+    const syncManualToggle = () => {
+      if (!manualToggle) return;
+      const isCollapsed = manualPad.classList.contains('collapsed');
+      manualToggle.textContent = isCollapsed ? '+' : '–';
+      manualToggle.setAttribute('aria-label', isCollapsed ? 'Buka panel kontrol' : 'Lipat panel kontrol');
+    };
+    syncManualToggle();
+    if (manualToggle) {
+      manualToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        manualPad.classList.toggle('collapsed');
+        try {
+          localStorage.setItem('visorManualPadCollapsed', manualPad.classList.contains('collapsed') ? '1' : '0');
+        } catch (_) {}
+        syncManualToggle();
+      });
+    }
+  }
+
+  const manualLabels = {
+    'forward 40': ['MAJU', '▲'],
+    'back 30': ['MUNDUR', '▼'],
+    'left 30': ['GESER KIRI', '◀'],
+    'right 30': ['GESER KANAN', '▶'],
+    'up 30': ['NAIK', '↑'],
+    'down 30': ['TURUN', '↓'],
+    'ccw 45': ['PUTAR KIRI', '↺'],
+    'cw 45': ['PUTAR KANAN', '↻'],
+    'hover': ['HOVER', 'H'],
+    'takeoff': ['TAKEOFF', 'T'],
+    'land': ['LAND', 'L']
+  };
+  const setManualFlyingState = (flying) => {
+    document.querySelectorAll('.manual-btn[data-move]').forEach((btn) => {
+      btn.disabled = !flying;
+    });
+    const takeoffBtn = document.querySelector('.manual-btn[data-takeoff]');
+    const landBtn = document.querySelector('.manual-btn[data-land]');
+    if (takeoffBtn) takeoffBtn.disabled = Boolean(flying);
+    if (landBtn) landBtn.disabled = !flying;
+  };
+  document.querySelectorAll('.manual-btn[data-cmd]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (btn.disabled) return;
+      const cmd = btn.dataset.cmd;
+      const [label, icon] = manualLabels[cmd] || ['MANUAL', 'M'];
+      if (window.visor && typeof window.visor.dispatchDroneCommandThrottled === 'function') {
+        const sent = window.visor.dispatchDroneCommandThrottled(cmd, 'PANEL_' + cmd);
+        if (sent && typeof window.visor.updateGestureHud === 'function') {
+          window.visor.updateGestureHud('MANUAL', `MANUAL · ${label}`, icon);
+        }
+      }
+    });
+  });
+  setManualFlyingState(Boolean(window.visor && window.visor.droneIsFlying));
+  window.visorSetManualFlyingState = setManualFlyingState;
+
   const syncDroneStatus = async () => {
     try {
       const res = await fetch('/api/drone/status');
@@ -2668,6 +2741,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const st = await res.json();
       if (window.visor && typeof st.isFlying === 'boolean') {
         window.visor.droneIsFlying = st.isFlying;
+        setManualFlyingState(st.isFlying);
       }
       if (st.trim) updateTrimUI(st.trim);
       if (batLabel && st.battery != null) {

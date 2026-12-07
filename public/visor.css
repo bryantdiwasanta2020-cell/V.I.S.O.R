@@ -852,4 +852,169 @@ body {
   background: rgba(56, 189, 248, 0.35);
 }
 
+/* Manual Drone Control Pad */
+.drone-manual-pad {
+  position: absolute;
+  left: 16px;
+  bottom: 52px;
+  width: 196px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  z-index: 34;
+  font-family: "JetBrains Mono", monospace;
+  transition: width 0.2s ease;
+}
+
+.drone-manual-pad.collapsed {
+  width: 166px;
+}
+
+.drone-manual-pad.collapsed .drone-manual-body {
+  display: none;
+}
+
+.drone-manual-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: rgba(2, 6, 23, 0.85);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #e2e8f0;
+}
+
+.manual-toggle {
+  background: rgba(56, 189, 248, 0.14);
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 5px;
+  width: 20px;
+  height: 20px;
+  line-height: 1;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.manual-toggle:hover {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+.drone-manual-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.manual-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 30px);
+  gap: 4px;
+}
+
+.manual-dpad .dpad-up    { grid-area: 1 / 2; }
+.manual-dpad .dpad-left  { grid-area: 2 / 1; }
+.manual-dpad .dpad-hover { grid-area: 2 / 2; }
+.manual-dpad .dpad-right { grid-area: 2 / 3; }
+.manual-dpad .dpad-down  { grid-area: 3 / 2; }
+
+.manual-row {
+  display: flex;
+  gap: 4px;
+}
+
+.manual-btn {
+  flex: 1;
+  background: rgba(56, 189, 248, 0.14);
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 6px;
+  padding: 5px 4px;
+  font-family: inherit;
+  font-size: 0.6rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, transform 0.08s ease;
+}
+
+.manual-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.32);
+}
+
+.manual-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.manual-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.manual-btn.dpad-hover {
+  font-size: 0.52rem;
+  letter-spacing: 0.04em;
+}
+
+.manual-takeoff {
+  border-color: rgba(52, 211, 153, 0.5);
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+}
+
+.manual-land {
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+
+@media (max-width: 640px) {
+  .drone-manual-pad {
+    left: 8px;
+    bottom: 48px;
+    width: 145px;
+  }
+  .drone-manual-pad.collapsed {
+    width: 135px;
+  }
+  .drone-manual-header {
+    font-size: 0.55rem;
+    padding: 5px 6px;
+  }
+  .drone-manual-body {
+    gap: 4px;
+    padding: 6px;
+  }
+  .manual-dpad {
+    grid-template-rows: repeat(3, 26px);
+    gap: 3px;
+  }
+  .manual-row {
+    gap: 3px;
+  }
+  .manual-btn {
+    padding: 4px 2px;
+    font-size: 0.52rem;
+  }
+  .manual-btn.dpad-hover {
+    font-size: 0.46rem;
+  }
+  .drone-fpv-pip {
+    width: 145px;
+  }
+  .drone-fpv-pip.expanded {
+    width: 260px;
+  }
+}
+
 

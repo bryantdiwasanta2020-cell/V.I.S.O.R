@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="visor.css?v=2.9">
+  <link rel="stylesheet" href="visor.css?v=3.0">
 
   <!-- Real-Time On-Device Object & Face Detection Engines (100% Offline Local Bundle) -->
   <script src="/vendor/tf.min.js"></script>
@@ -144,6 +144,35 @@
               </div>
             </div>
           </div>
+
+          <!-- Manual Drone Control Pad -->
+          <div class="drone-manual-pad" id="droneManualPad">
+            <div class="drone-manual-header">
+              <span>KONTROL MANUAL</span>
+              <button type="button" id="droneManualToggle" class="manual-toggle" title="Lipat / buka panel" aria-label="Lipat panel kontrol">–</button>
+            </div>
+            <div class="drone-manual-body">
+              <div class="manual-dpad">
+                <button type="button" class="manual-btn dpad-up" data-cmd="forward 40" data-move="1" title="Maju" aria-label="Maju" disabled>▲</button>
+                <button type="button" class="manual-btn dpad-left" data-cmd="left 30" data-move="1" title="Geser kiri" aria-label="Geser kiri" disabled>◀</button>
+                <button type="button" class="manual-btn dpad-hover" data-cmd="hover" title="Berhenti / hover" aria-label="Hover">HOVER</button>
+                <button type="button" class="manual-btn dpad-right" data-cmd="right 30" data-move="1" title="Geser kanan" aria-label="Geser kanan" disabled>▶</button>
+                <button type="button" class="manual-btn dpad-down" data-cmd="back 30" data-move="1" title="Mundur" aria-label="Mundur" disabled>▼</button>
+              </div>
+              <div class="manual-row">
+                <button type="button" class="manual-btn" data-cmd="up 30" data-move="1" title="Naik" disabled>↑ NAIK</button>
+                <button type="button" class="manual-btn" data-cmd="down 30" data-move="1" title="Turun" disabled>↓ TURUN</button>
+              </div>
+              <div class="manual-row">
+                <button type="button" class="manual-btn" data-cmd="ccw 45" data-move="1" title="Putar kiri" disabled>↺ PUTAR KIRI</button>
+                <button type="button" class="manual-btn" data-cmd="cw 45" data-move="1" title="Putar kanan" disabled>↻ PUTAR KANAN</button>
+              </div>
+              <div class="manual-row manual-flight-row">
+                <button type="button" class="manual-btn manual-takeoff" data-cmd="takeoff" data-takeoff="1" title="Takeoff (T)">T · TAKEOFF</button>
+                <button type="button" class="manual-btn manual-land" data-cmd="land" data-land="1" title="Land (L)" disabled>L · LAND</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -179,6 +208,6 @@
     </main>
   </div>
 
-  <script src="visor.js?v=3.9"></script>
+  <script src="visor.js?v=4.0"></script>
 </body>
 </html>

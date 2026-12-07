@@ -460,9 +460,10 @@ class KaiDroneController:
                 None, None, "forward"
             )
         elif cmd.startswith("back"):
-            # Disabled per user request: hold steady hover instead of reversing
-            self._reset_to_hover()
-            return {"success": True, "action": "hover_no_reverse"}
+            return self._execute_braked_maneuver(
+                128 + self.trim_roll, 128 + self.trim_pitch - INDOOR_TILT, 128 + self.trim_throttle, 128 + self.trim_yaw,
+                None, None, "reverse"
+            )
         elif cmd.startswith("up"):
             return self._execute_braked_maneuver(
                 128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle + INDOOR_THROTTLE, 128 + self.trim_yaw,
