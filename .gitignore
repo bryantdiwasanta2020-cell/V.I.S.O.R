@@ -4,4 +4,6 @@ __pycache__/
 node_modules/
 .DS_Store
 drone_trim.json
+drone_flight_state.json
+drone_flight_state.json.tmp
 

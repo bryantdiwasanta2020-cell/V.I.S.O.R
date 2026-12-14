@@ -265,7 +265,8 @@ class VisorStudioHTTPHandler(SimpleHTTPRequestHandler):
                 "success": result.get("success", True),
                 "command": cmd,
                 "action": result.get("action"),
-                "ignored": bool(result.get("ignored", False))
+                "ignored": bool(result.get("ignored", False)),
+                "error": result.get("error")
             })
         except Exception as e:
             self.send_json_response(500, {"error": str(e)})

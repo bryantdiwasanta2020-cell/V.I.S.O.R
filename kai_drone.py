@@ -23,6 +23,7 @@ VIDEO_PORT = 2224
 TCP_PORT = 3333
 HTTP_PORT = 8080
 TRIM_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drone_trim.json")
+FLIGHT_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drone_flight_state.json")
 
 # Balanced Indoor Flight Tuning (Sweet-spot: strong enough to overcome Optical Flow hold, zero software brake kick)
 INDOOR_TILT = 48        # Firm enough to break Optical Flow deadzone cleanly
@@ -30,6 +31,20 @@ INDOOR_THROTTLE = 50    # Balanced climb/descend
 MANEUVER_DURATION = 0.55
 BRAKE_DURATION = 0.0    # Let drone's built-in Optical Flow brake naturally at 128
 BRAKE_TILT = 0
+
+STATE_DISARMED = "DISARMED"
+STATE_FLYING = "FLYING"
+STATE_SAFE_LAND = "SAFE_LAND"
+STATE_LANDED = "LANDED"
+STATE_UNKNOWN = "UNKNOWN"
+
+SAFE_LAND_MAX_SECONDS = 50.0
+SAFE_LAND_SETTLE_SECONDS = 8.0
+SAFE_LAND_DESCENT_DELTA = -15
+SAFE_LAND_SETTLE_DELTA = -25
+SAFE_LAND_PAUSE_DELTA = -20
+CLIMB_LIMIT_COUNT = 3
+CLIMB_LIMIT_WINDOW = 12.0
 
 class KaiDroneController:
     _instance = None
@@ -68,12 +83,20 @@ class KaiDroneController:
         self.yaw = 128
         self.cmd = 0x00
         self.is_flying = False
+        self.flight_state = STATE_DISARMED
+        self.last_land_time = 0.0
         self.last_reported_ip = None
 
         self.lock = threading.Lock()
         self.running = True
         self.action_reset_timer = None
         self.last_toggle_time = 0.0
+        self.safe_land_thread = None
+        self.safe_land_stop_event = None
+        self.safe_land_confirm_event = None
+        self.safe_land_paused = False
+        self.climb_events = []
+        self._load_flight_state()
 
         # Live FPV Video State (UDP 2224 JPEG Stream)
         self.latest_jpeg_frame = None
@@ -133,7 +156,8 @@ class KaiDroneController:
     def _auth_handshake_loop(self):
         """Continuously maintains HTTP & persistent TCP 3333 CTP session with the drone."""
         pkt_access = self._build_ctp_packet("APP_ACCESS", {"errno": 0, "op": "PUT", "param": {"ver": "3", "type": "0"}})
-        pkt_stream = self._build_ctp_packet("OPEN_RT_STREAM", {"op": "PUT", "param": {"format": "0", "w": "640", "h": "480", "fps": "25", "rate": "4000"}})
+        pkt_stream = self._build_ctp_packet("OPEN_RT_STREAM", {"op": "PUT", "param": {"format": "0", "w": "640", "h": "480", "fps": "25", "rate": "8000"}})
+        pkt_control_mode = self._build_ctp_packet("CONTROL_MODE", {"op": "PUT", "param": {"state": "1"}})
         pkt_ping   = self._build_ctp_packet("CTP_KEEP_ALIVE", {"op": "PUT", "param": {}})
         tcp_sock = None
 
@@ -167,6 +191,11 @@ class KaiDroneController:
                     s.sendall(pkt_stream)
                     try: s.recv(1024)
                     except Exception: pass
+                    s.sendall(pkt_control_mode)
+                    try: s.recv(256)
+                    except Exception: pass
+                    self.sock.sendto(pkt_control_mode, (DRONE_IP, UDP_PORT))
+                    print("🛸 [KaiDrone] 🕹️ CONTROL_MODE state=1 terkirim (CTP + UDP).")
                     tcp_sock = s
                 else:
                     tcp_sock.sendall(pkt_ping)
@@ -258,6 +287,170 @@ class KaiDroneController:
         except Exception:
             pass
 
+    def _load_flight_state(self):
+        try:
+            if not os.path.exists(FLIGHT_STATE_FILE):
+                return
+            with open(FLIGHT_STATE_FILE, "r") as f:
+                data = json.load(f)
+            state = str(data.get("state", STATE_DISARMED)).upper()
+            self.last_land_time = float(data.get("last_land_time", 0.0) or 0.0)
+            if state in (STATE_FLYING, STATE_SAFE_LAND):
+                self.flight_state = STATE_UNKNOWN
+                self.is_flying = True
+                self.current_packet = self.packet_resting
+                print("🛸 [KaiDrone] ⚠️ State pemulihan tidak pasti: UNKNOWN (is_flying=True). Gunakan LAND untuk turun aman.")
+            elif state == STATE_LANDED:
+                self.flight_state = STATE_LANDED
+                self.is_flying = False
+                self.current_packet = self.packet_resting
+            else:
+                self.flight_state = STATE_DISARMED
+                self.is_flying = False
+        except Exception:
+            self.flight_state = STATE_DISARMED
+            self.is_flying = False
+
+    def _save_flight_state(self):
+        try:
+            data = {
+                "state": self.flight_state,
+                "is_flying": bool(self.is_flying),
+                "last_land_time": float(self.last_land_time)
+            }
+            tmp = FLIGHT_STATE_FILE + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(data, f)
+            os.replace(tmp, FLIGHT_STATE_FILE)
+        except Exception:
+            pass
+
+    def _set_flight_state(self, state, is_flying=None):
+        self.flight_state = state
+        if is_flying is None:
+            self.is_flying = state in (STATE_FLYING, STATE_SAFE_LAND, STATE_UNKNOWN)
+        else:
+            self.is_flying = bool(is_flying)
+        self._save_flight_state()
+
+    def _safe_land_throttle(self, delta):
+        return max(1, min(255, 128 + self.trim_throttle + int(delta)))
+
+    def _safe_land_packet(self, delta, flags=0x00):
+        return self._calc_dynamic_packet(
+            128 + self.trim_roll,
+            128 + self.trim_pitch,
+            self._safe_land_throttle(delta),
+            128 + self.trim_yaw,
+            flags
+        )
+
+    def _stop_packet(self):
+        return self._calc_dynamic_packet(128, 128, 128, 128, 0x02)
+
+    def _hold_stop(self):
+        with self.lock:
+            if self.action_reset_timer:
+                self.action_reset_timer.cancel()
+                self.action_reset_timer = None
+            self.current_packet = self._stop_packet()
+        self.last_land_time = time.time()
+        self.last_toggle_time = time.time()
+        self.climb_events = []
+        self._set_flight_state(STATE_LANDED, False)
+        print("🛸 [KaiDrone] 🛑 MOTOR STOP (0x02) DITAHAN · state=LANDED")
+
+    def _stop_safe_land_thread(self):
+        event = self.safe_land_stop_event
+        if event is not None:
+            event.set()
+        thread = self.safe_land_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+        self.safe_land_thread = None
+        self.safe_land_stop_event = None
+        self.safe_land_confirm_event = None
+
+    def _start_safe_land(self, reason="land"):
+        self._stop_safe_land_thread()
+        with self.lock:
+            if self.action_reset_timer:
+                self.action_reset_timer.cancel()
+                self.action_reset_timer = None
+            self.current_packet = self._safe_land_packet(SAFE_LAND_DESCENT_DELTA)
+        self.safe_land_paused = False
+        self.climb_events = []
+        stop_event = threading.Event()
+        confirm_event = threading.Event()
+        self.safe_land_stop_event = stop_event
+        self.safe_land_confirm_event = confirm_event
+        self._set_flight_state(STATE_SAFE_LAND, True)
+        self.safe_land_thread = threading.Thread(
+            target=self._safe_land_worker,
+            args=(stop_event, confirm_event),
+            daemon=True
+        )
+        self.safe_land_thread.start()
+        print(f"🛸 [KaiDrone] 🪂 SAFE LAND ({reason}): turun pelan, gas={self._safe_land_throttle(SAFE_LAND_DESCENT_DELTA)}")
+        return {"success": True, "action": "safe_land_started"}
+
+    def _safe_land_worker(self, stop_event, confirm_event):
+        started_at = time.time()
+        settle_started = None
+        while self.running and not stop_event.is_set():
+            if confirm_event.is_set():
+                break
+            elapsed = time.time() - started_at
+            if self.safe_land_paused:
+                packet = self._safe_land_packet(SAFE_LAND_PAUSE_DELTA)
+            elif elapsed < SAFE_LAND_MAX_SECONDS:
+                packet = self._safe_land_packet(SAFE_LAND_DESCENT_DELTA)
+            else:
+                if settle_started is None:
+                    settle_started = time.time()
+                    print("🛸 [KaiDrone] 🪂 Batas turun tercapai: hover rendah, siap sentuh.")
+                if time.time() - settle_started >= SAFE_LAND_SETTLE_SECONDS:
+                    break
+                packet = self._safe_land_packet(SAFE_LAND_SETTLE_DELTA)
+            with self.lock:
+                self.current_packet = packet
+            time.sleep(0.04)
+        if stop_event.is_set() and not confirm_event.is_set():
+            return
+        self._hold_stop()
+
+    def _confirm_safe_land(self):
+        event = self.safe_land_confirm_event
+        if event is not None:
+            event.set()
+            self.safe_land_paused = False
+            return True
+        self._hold_stop()
+        return False
+
+    def _pause_safe_land(self, paused=True):
+        if self.flight_state != STATE_SAFE_LAND:
+            return False
+        self.safe_land_paused = bool(paused)
+        if self.safe_land_paused:
+            with self.lock:
+                self.current_packet = self._safe_land_packet(SAFE_LAND_PAUSE_DELTA)
+            print("🛸 [KaiDrone] ⏸️ Safe land dijeda (hover rendah). LAND lagi untuk lanjut, LAND saat turun untuk konfirmasi mendarat.")
+        else:
+            print("🛸 [KaiDrone] ▶️ Safe land dilanjutkan.")
+        return True
+
+    def _clear_climb_window(self):
+        self.climb_events = []
+
+    def _climb_allowed(self):
+        now = time.time()
+        self.climb_events = [t for t in self.climb_events if now - t < CLIMB_LIMIT_WINDOW]
+        if len(self.climb_events) >= CLIMB_LIMIT_COUNT:
+            return False
+        self.climb_events.append(now)
+        return True
+
     def set_trim(self, roll_delta=0, pitch_delta=0, throttle_delta=0, yaw_delta=0, reset=False):
         with self.lock:
             if reset:
@@ -273,7 +466,7 @@ class KaiDroneController:
             self.packet_resting = self._calc_dynamic_packet(
                 128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw, 0x00
             )
-            if self.action_reset_timer is None:
+            if self.action_reset_timer is None and self.flight_state not in (STATE_SAFE_LAND, STATE_LANDED):
                 self.current_packet = self.packet_resting
         try:
             with open(TRIM_FILE, "w") as f:
@@ -287,9 +480,15 @@ class KaiDroneController:
         now = time.time()
         has_video = (self.latest_jpeg_frame is not None) and ((now - self.last_video_time) < 3.0)
         connected = bool(self.last_reported_ip and self.last_reported_ip.startswith("192.168.80."))
+        climb_limited = len([t for t in self.climb_events if now - t < CLIMB_LIMIT_WINDOW]) >= CLIMB_LIMIT_COUNT
         return {
             "connected": connected,
             "isFlying": self.is_flying,
+            "state": self.flight_state,
+            "safeLand": self.flight_state == STATE_SAFE_LAND,
+            "safeLandPaused": self.safe_land_paused,
+            "lastLandTime": self.last_land_time,
+            "climbLimited": climb_limited,
             "hasVideo": has_video,
             "frameSeq": self.frame_seq,
             "battery": self.battery_level,
@@ -349,38 +548,48 @@ class KaiDroneController:
             self.action_reset_timer = None
 
         if cmd == "calibrate":
-            # Gyro calibrate packet
+            if self.flight_state in (STATE_FLYING, STATE_SAFE_LAND, STATE_UNKNOWN):
+                print("🛸 [KaiDrone] 🛡️ Calibrate ditolak: drone belum aman di tanah.")
+                return {"success": False, "error": "calibrate_requires_landed"}
             with self.lock:
                 self.current_packet = self._calc_dynamic_packet(128, 128, 128, 128, 0x04)
             print("🛸 [KaiDrone] Gyro Calibration (0x04) Sent!")
 
             def _finish_cal():
                 with self.lock:
-                    self.current_packet = self.packet_resting
+                    self.current_packet = self._stop_packet() if self.flight_state == STATE_LANDED else self.packet_resting
                 print("🛸 [KaiDrone] Gyroscope Calibration Complete.")
 
             threading.Timer(0.8, _finish_cal).start()
             return {"success": True, "action": "calibrate"}
 
         elif cmd == "takeoff":
-            if self.is_flying:
+            if self.flight_state == STATE_FLYING:
                 print("🛸 [KaiDrone] 🛡️ Takeoff ignored: sudah terbang.")
                 return {"success": True, "action": "already_flying", "ignored": True}
+            if self.flight_state == STATE_SAFE_LAND:
+                print("🛸 [KaiDrone] 🛡️ Takeoff ditolak: safe land sedang aktif.")
+                return {"success": False, "error": "safe_land_active"}
+            if self.flight_state == STATE_UNKNOWN:
+                print("🛸 [KaiDrone] 🛡️ Takeoff ditolak: state tidak pasti. Gunakan LAND untuk turun aman.")
+                return {"success": False, "error": "state_unknown_use_land"}
+            if self.flight_state not in (STATE_DISARMED, STATE_LANDED):
+                return {"success": False, "error": "takeoff_blocked"}
             now = time.time()
             if now - self.last_toggle_time < 2.2:
                 print("🛸 [KaiDrone] 🛡️ Anti-Bounce: Mengabaikan takeoff terlalu cepat (< 2.2s).")
                 return {"success": True, "action": "debounced"}
             self.last_toggle_time = now
-            self.is_flying = True
-
-            # Clean 0.45s takeoff pulse (~11 packets at 25Hz) -> then continuous neutral hover
             with self.lock:
                 self.current_packet = self.packet_takeoff
+            self._clear_climb_window()
+            self._set_flight_state(STATE_FLYING, True)
             print("🛸 [KaiDrone] 🚀 ENGINES ENGAGED: TAKEOFF PULSE (0.45s) TRANSMITTED!")
 
             def _steady_hover():
                 with self.lock:
-                    self.current_packet = self.packet_resting
+                    if self.flight_state == STATE_FLYING:
+                        self.current_packet = self.packet_resting
                 print("🛸 [KaiDrone] Hovering steady in mid-air (25Hz neutral stream active).")
 
             self.action_reset_timer = threading.Timer(0.45, _steady_hover)
@@ -388,102 +597,108 @@ class KaiDroneController:
             return {"success": True, "action": "takeoff"}
 
         elif cmd == "land":
-            if not self.is_flying and not force:
-                print("🛸 [KaiDrone] 🛡️ Land ignored: drone sudah di tanah (toggle 0x01 bisa memicu takeoff). Gunakan force=true untuk toggle paksa.")
+            if self.flight_state == STATE_SAFE_LAND:
+                if self.safe_land_paused:
+                    self._pause_safe_land(False)
+                    return {"success": True, "action": "safe_land_resumed"}
+                self._confirm_safe_land()
+                return {"success": True, "action": "land"}
+            if self.flight_state in (STATE_DISARMED, STATE_LANDED):
+                if force:
+                    return self._start_safe_land("land_force")
+                print("🛸 [KaiDrone] 🛡️ Land ignored: drone sudah di tanah. Tidak ada toggle 0x01.")
                 return {"success": True, "action": "already_landed", "ignored": True}
-            now = time.time()
-            if now - self.last_toggle_time < 2.2:
-                print("🛸 [KaiDrone] 🛡️ Anti-Bounce: Mengabaikan land terlalu cepat (< 2.2s).")
-                return {"success": True, "action": "debounced"}
-            self.last_toggle_time = now
-            self.is_flying = False
-
-            with self.lock:
-                self.current_packet = self.packet_land
-            print("🛸 [KaiDrone] 🛬 MOTORS DISENGAGED: LANDING PULSE (0.45s) TRANSMITTED!")
-
-            def _disarm():
-                with self.lock:
-                    self.current_packet = self.packet_resting
-                print("🛸 [KaiDrone] Landing completed.")
-
-            self.action_reset_timer = threading.Timer(0.45, _disarm)
-            self.action_reset_timer.start()
-            return {"success": True, "action": "land"}
+            return self._start_safe_land("land")
 
         elif cmd in ("stop", "emergency", "soft_land"):
-            # Emergency always runs, even if is_flying is wrong after a restart.
-            # Never use the 0x01 toggle here so it cannot arm/take off from the ground.
-            was_flying = self.is_flying
-            self.is_flying = False
-            self.last_toggle_time = time.time()
-            # Controlled fast descent (throttle=48 for 1.1s), then motor stop (0x02).
-            with self.lock:
-                self.current_packet = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 48, 128 + self.trim_yaw, 0x00)
-            print(f"🛸 [KaiDrone] 🪂 SOFT EMERGENCY LANDING: descent 1.1s (was_flying={was_flying})...")
-
-            def _soft_touchdown():
-                with self.lock:
-                    self.current_packet = self._calc_dynamic_packet(128 + self.trim_roll, 128 + self.trim_pitch, 128, 128 + self.trim_yaw, 0x02)
-                print("🛸 [KaiDrone] 🛑 Emergency motor stop (0x02, 0.45s)...")
-                self.action_reset_timer = threading.Timer(0.45, self._reset_to_hover)
-                self.action_reset_timer.start()
-
-            self.action_reset_timer = threading.Timer(1.1, _soft_touchdown)
-            self.action_reset_timer.start()
-            return {"success": True, "action": "soft_emergency_land"}
+            if self.flight_state == STATE_LANDED:
+                self._hold_stop()
+                return {"success": True, "action": "land"}
+            if self.flight_state == STATE_SAFE_LAND:
+                if self.safe_land_paused:
+                    self._pause_safe_land(False)
+                    return {"success": True, "action": "safe_land_resumed"}
+                return {"success": True, "action": "safe_land_active"}
+            if self.flight_state == STATE_DISARMED:
+                self._hold_stop()
+                return {"success": True, "action": "land"}
+            return self._start_safe_land("soft_land")
 
         elif cmd == "kill":
-            self.is_flying = False
+            if self.flight_state not in (STATE_LANDED, STATE_DISARMED) and not force:
+                print("🛸 [KaiDrone] 🛡️ Kill ditolak saat terbang tanpa force=true.")
+                return {"success": False, "error": "kill_requires_force"}
+            self._stop_safe_land_thread()
             self.last_toggle_time = time.time()
-            with self.lock:
-                self.current_packet = self._calc_dynamic_packet(128, 128, 128, 128, 0x02) # GL_FLAG_STOP
+            self._hold_stop()
             print("🛸 [KaiDrone] 🛑 HARD MOTOR KILL (0x02) TRANSMITTED!")
-            self.action_reset_timer = threading.Timer(1.0, self._reset_to_hover)
-            self.action_reset_timer.start()
             return {"success": True, "action": "hard_kill"}
 
-        elif cmd.startswith("left"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll - INDOOR_TILT, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw,
-                128 + self.trim_roll + BRAKE_TILT, 128 + self.trim_pitch, "strafe_left"
-            )
-        elif cmd.startswith("right"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll + INDOOR_TILT, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw,
-                128 + self.trim_roll - BRAKE_TILT, 128 + self.trim_pitch, "strafe_right"
-            )
-        elif cmd.startswith("forward"):
-            # Standard pitch axis: > 128 pitches forward, no reverse brake
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch + INDOOR_TILT, 128 + self.trim_throttle, 128 + self.trim_yaw,
-                None, None, "forward"
-            )
-        elif cmd.startswith("back"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch - INDOOR_TILT, 128 + self.trim_throttle, 128 + self.trim_yaw,
-                None, None, "reverse"
-            )
-        elif cmd.startswith("up"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle + INDOOR_THROTTLE, 128 + self.trim_yaw,
-                None, None, "climb"
-            )
-        elif cmd.startswith("down"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle - INDOOR_THROTTLE, 128 + self.trim_yaw,
-                None, None, "descend"
-            )
-        elif cmd.startswith("cw"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw + INDOOR_TILT,
-                None, None, "yaw_cw"
-            )
-        elif cmd.startswith("ccw"):
-            return self._execute_braked_maneuver(
-                128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw - INDOOR_TILT,
-                None, None, "yaw_ccw"
-            )
+        elif cmd == "hover":
+            if self.flight_state == STATE_SAFE_LAND:
+                self._pause_safe_land(True)
+                return {"success": True, "action": "safe_land_paused"}
+            if self.flight_state == STATE_LANDED:
+                self._hold_stop()
+                return {"success": True, "action": "already_landed", "ignored": True}
+            self._clear_climb_window()
+            self._reset_to_hover()
+            return {"success": True, "action": "hover"}
+
+        elif cmd.startswith(("left", "right", "forward", "back", "up", "down", "cw", "ccw")):
+            if self.flight_state == STATE_SAFE_LAND:
+                print("🛸 [KaiDrone] 🛡️ Perintah gerak ditolak: safe land sedang aktif.")
+                return {"success": True, "action": "safe_land_active", "ignored": True}
+            if self.flight_state != STATE_FLYING:
+                print("🛸 [KaiDrone] 🛡️ Perintah gerak ditolak: drone belum terbang.")
+                return {"success": True, "action": "not_flying", "ignored": True}
+            if cmd.startswith("up"):
+                if not self._climb_allowed():
+                    print("🛸 [KaiDrone] 🛡️ Climb dibatasi sementara (climb_limited).")
+                    return {"success": True, "action": "climb_limited", "ignored": True}
+            elif cmd.startswith("down"):
+                self._clear_climb_window()
+
+            if cmd.startswith("left"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll - INDOOR_TILT, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw,
+                    128 + self.trim_roll + BRAKE_TILT, 128 + self.trim_pitch, "strafe_left"
+                )
+            elif cmd.startswith("right"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll + INDOOR_TILT, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw,
+                    128 + self.trim_roll - BRAKE_TILT, 128 + self.trim_pitch, "strafe_right"
+                )
+            elif cmd.startswith("forward"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll, 128 + self.trim_pitch + INDOOR_TILT, 128 + self.trim_throttle, 128 + self.trim_yaw,
+                    None, None, "forward"
+                )
+            elif cmd.startswith("back"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll, 128 + self.trim_pitch - INDOOR_TILT, 128 + self.trim_throttle, 128 + self.trim_yaw,
+                    None, None, "reverse"
+                )
+            elif cmd.startswith("up"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle + INDOOR_THROTTLE, 128 + self.trim_yaw,
+                    None, None, "climb"
+                )
+            elif cmd.startswith("down"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle - INDOOR_THROTTLE, 128 + self.trim_yaw,
+                    None, None, "descend"
+                )
+            elif cmd.startswith("cw"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw + INDOOR_TILT,
+                    None, None, "yaw_cw"
+                )
+            elif cmd.startswith("ccw"):
+                return self._execute_braked_maneuver(
+                    128 + self.trim_roll, 128 + self.trim_pitch, 128 + self.trim_throttle, 128 + self.trim_yaw - INDOOR_TILT,
+                    None, None, "yaw_ccw"
+                )
 
         else:
             self._reset_to_hover()
@@ -495,6 +710,8 @@ class KaiDroneController:
             self.current_packet = self._calc_dynamic_packet(r, p, t, y, 0x00)
 
         def _apply_brake():
+            if self.flight_state != STATE_FLYING:
+                return
             if BRAKE_DURATION > 0 and brake_r is not None and brake_p is not None:
                 with self.lock:
                     self.current_packet = self._calc_dynamic_packet(brake_r, brake_p, 128 + self.trim_throttle, 128 + self.trim_yaw, 0x00)
@@ -510,5 +727,7 @@ class KaiDroneController:
     def _reset_to_hover(self):
         with self.lock:
             self.action_reset_timer = None
+            if self.flight_state in (STATE_SAFE_LAND, STATE_LANDED):
+                return
             self.current_packet = self.packet_resting
         print("🛸 [KaiDrone] Sticks centered (Stable Hover).")
